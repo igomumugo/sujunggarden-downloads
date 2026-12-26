@@ -1,0 +1,92 @@
+'use strict';
+// 프로 구매신청서. 적은 것을 확인해 접수처(form의 data-to, 구글 앱스 스크립트)로 보냄. 이벤트가 열려 있으면 같은 신청서가 이벤트 신청서로 바뀜
+(() => {
+  const $ = (id) => document.getElementById(id), form = $('form'); if (!form) return;
+  const en = document.documentElement.lang === 'en', by = (ko, e) => (en ? e : ko), TO = form.dataset.to, APP = '수중 정원';
+  const send = $('send'), status = $('status'), box = form.closest('.order'), won = (v) => (en ? `KRW ${v.toLocaleString('en-US')}` : `${v.toLocaleString('ko-KR')}원`);
+  const picks = [...form.querySelectorAll('[name=device]')], field = { email: [form.email], email2: [form.email2], name: [form.elements.name], device: picks, agree: [form.agree] };
+  form.hidden = false;
+
+  // ---- 칸마다 확인하는 것. 이메일은 인증키를 만드는 규칙과 같게 영문, 숫자, 기호만 받음
+  const RULES = {
+    email: () => { const v = form.email.value.trim(); return !v ? by('이메일을 적어 주세요.', 'Please enter your email.') : !/^[\x21-\x7e]+$/.test(v) ? by('이메일은 영문, 숫자, 기호로만 적어 주세요.', 'Use only English letters, numbers and symbols in the email.') : !/^[^@]+@[^@]+\.[^@.]{2,}$/.test(v) ? by('이메일 주소가 맞는지 봐 주세요. name@example.com처럼 적습니다.', 'Please check the email address. It should look like name@example.com.') : ''; },
+    email2: () => (form.email2.value.trim().toLowerCase() === form.email.value.trim().toLowerCase() ? '' : by('앞에 적은 이메일과 다릅니다.', 'This is different from the first email.')),
+    name: () => (form.elements.name.value.trim() ? '' : party && !party.price ? by('이름을 적어 주세요.', 'Please enter your name.') : by('입금자 이름을 적어 주세요.', 'Please enter the payer name.')),
+    device: () => (picks.some((d) => d.checked) ? '' : by('쓸 컴퓨터를 하나 이상 골라 주세요.', 'Please choose at least one computer.')),
+    agree: () => (form.agree.checked ? '' : by('동의해 주셔야 신청을 받을 수 있습니다.', 'We need your agreement to take the order.')),
+  };
+  const tell = (k, text) => { $(k + '-error').textContent = text; for (const el of field[k]) { if (text) el.setAttribute('aria-invalid', 'true'); else el.removeAttribute('aria-invalid'); } return text; };
+  const test = (k) => tell(k, RULES[k]());
+  // 다 적고 나간 칸은 바로 알려 주고, 틀렸던 칸은 고치는 대로 지움
+  for (const k of Object.keys(RULES)) for (const el of field[k]) {
+    el.addEventListener('blur', () => { if (el.type !== 'checkbox' && el.value.trim()) test(k); });
+    el.addEventListener(el.type === 'checkbox' ? 'change' : 'input', () => { if ($(k + '-error').textContent) test(k); });
+  }
+  form.email.addEventListener('input', () => { if (form.email2.value.trim()) test('email2'); });
+
+  // ---- 이벤트. 열려 있는 동안만 값과 글이 바뀌고, 끝나면 처음으로 돌아옴
+  let party = null, timer = 0, clock = null;
+  const parts = [...box.querySelectorAll('[data-free], [data-sale]')], usual = new Map(parts.map((el) => [el, el.textContent])), first = { won: $('won').textContent, until: $('until').textContent };
+  const until = (ms) => { // 이벤트의 시각은 한국 시각. 다른 나라에서 보면 그렇다고 적음
+    const far = new Date(ms).getTimezoneOffset() !== -540, v = {}; for (const q of new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', hourCycle: 'h23' }).formatToParts(ms)) v[q.type] = +q.value;
+    return en ? `until ${new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Seoul', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(ms)}${far ? ' (Korea time)' : ''}` : `${far ? '한국 시각으로 ' : ''}${v.month}월 ${v.day}일 ${v.hour}시${v.minute ? ` ${v.minute}분` : ''}까지`;
+  };
+  const dress = () => {
+    const kind = !party ? '' : party.price ? 'sale' : 'free';
+    for (const el of parts) { const t = kind ? el.dataset[kind] : undefined; el.hidden = t === ''; el.textContent = t || usual.get(el); } // 빈 글은 그 이벤트에 필요 없는 줄
+    $('party').hidden = !party; $('party').textContent = party ? by(party.name, party.en) : '';
+    $('was').hidden = !party; $('won').textContent = !party ? first.won : party.price ? won(party.price) : by('무료', 'Free');
+    $('until').textContent = !party ? first.until : by(`${until(party.end)} 신청을 받습니다. 한 이메일에 한 번 신청할 수 있습니다.`, `Open ${until(party.end)}. One request per email address.`) + (party.left == null ? '' : by(` 남은 자리는 ${party.left}명입니다.`, ` ${party.left} ${party.left === 1 ? 'place' : 'places'} left.`));
+    const note = $('event-note'); if (note) { note.hidden = !party; note.firstElementChild.textContent = party ? by(`${party.name}: 프로 ${party.price ? won(party.price) : '무료'}, ${until(party.end)}`, `${party.en}: Pro ${party.price ? won(party.price) : 'free'} ${until(party.end)}`) : ''; }
+  };
+  const over = (why) => { clearTimeout(timer); party = null; dress(); status.textContent = why; };
+  const ENDED = by('이벤트가 끝나 원래 가격의 신청서로 바뀌었습니다.', 'The event has ended, so this is the regular order form again.');
+  // 컴퓨터가 잠든 동안 performance.now가 멈추는 브라우저가 있어, 컴퓨터의 시계로 잰 것과 견주어 더 많이 지난 쪽을 씀
+  const watch = () => { clearTimeout(timer); if (!party) return; const left = party.end - clock.now - Math.max(performance.now() - clock.born, Date.now() - clock.wall); if (left <= 0) over(form.hidden ? '' : ENDED); else timer = setTimeout(watch, Math.min(left, 3600000)); };
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) watch(); });
+  const ask = async () => { // 이벤트가 있는지, 신청을 받고 있는지 물어봄. 대답을 못 받으면 보통 신청서로 둠
+    try {
+      const j = await (await fetch(`${TO}?app=${encodeURIComponent(APP)}`)).json(); if (!j.ok) return;
+      form.hidden = !j.ready; $('shut').hidden = !!j.ready; if (!$('done').hidden) form.hidden = true;
+      party = j.ready && j.event || null; clock = { now: j.now, born: performance.now(), wall: Date.now() }; dress(); watch();
+    } catch (e) { /* 연결하지 못함 */ }
+  };
+
+  // ---- 보내기
+  const WHY = {
+    closed: by('아직 구매 신청을 받지 않습니다.', 'Orders are not open yet.'),
+    over: ENDED, full: by('정한 인원이 모두 차서 원래 가격의 신청서로 바뀌었습니다.', 'All places are taken, so this is the regular order form again.'),
+    changed: by('이벤트 내용이 바뀌어 새로 불러왔습니다. 다시 확인하고 보내 주세요.', 'The event has changed and we loaded the new details. Please check them and send again.'),
+    busy: by('지금 신청이 몰려 있습니다. 10분쯤 뒤에 다시 눌러 주세요.', 'Many orders are coming in right now. Please try again in about ten minutes.'),
+    server: by('신청을 저장하지 못했습니다. 잠시 뒤에 다시 눌러 주세요.', 'We could not save your order. Please try again in a moment.'),
+  };
+  const done = (j, email) => {
+    form.hidden = true; $('done').hidden = false; $('done-no').textContent = j.no || ''; $('done-no').hidden = !j.no;
+    $('done-text').textContent = j.again ? by('이 이메일로 이미 신청하셨습니다. 먼저 받은 신청으로 처리해 드립니다.', 'You have already applied with this email. We will handle your first request.')
+      : party && !party.price ? by(`신청을 확인한 뒤 ${email} 주소로 인증키를 보내 드립니다. 직접 확인하고 있어 시간이 조금 걸릴 수 있습니다.`, `We will check your request and send the key to ${email}. We do this by hand, so it may take a little while.`)
+        : j.sent ? by(`금액과 계좌번호, 예금주 이름을 ${email} 주소로 보냈습니다. 입금이 확인되면 같은 주소로 인증키를 보내 드립니다.`, `We sent the amount, account number and account holder to ${email}. Once we confirm your payment, your key comes to the same address.`)
+          : by(`입금 안내를 ${email} 주소로 보내 드립니다. 입금이 확인되면 같은 주소로 인증키를 보내 드립니다.`, `The payment details go to ${email}. Once we confirm your payment, your key comes to the same address.`);
+    $('done').focus({ preventScroll: true }); $('done').scrollIntoView({ block: 'center' });
+  };
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault(); if (send.disabled || form.hidden) return;
+    status.textContent = ''; const bad = Object.keys(RULES).filter(test); if (bad.length) { field[bad[0]][0].focus(); return; }
+    const email = form.email.value.trim(), body = { app: APP, email, name: form.elements.name.value.trim(), device: picks.filter((d) => d.checked).map((d) => ({ mac: '맥', win: '윈도우' })[d.value]), memo: form.memo.value.trim(), agree: true, website: form.website.value, lang: en ? 'en' : 'ko' };
+    if (party) { body.event = true; body.price = party.price; }
+    const label = send.textContent, stop = new AbortController(), limit = setTimeout(() => stop.abort(), 30000);
+    send.disabled = true; send.textContent = by('보내는 중', 'Sending');
+    try {
+      // 구글 앱스 스크립트는 사전 확인 요청(OPTIONS)에 답하지 않으므로 글자로 보냄
+      const j = await (await fetch(TO, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body), signal: stop.signal })).json();
+      send.textContent = label;
+      if (j.ok) done(j, email);
+      else if (RULES[j.error]) { tell(j.error, RULES[j.error]() || by('이 칸을 다시 봐 주세요.', 'Please check this field again.')); field[j.error][0].focus(); }
+      else if (j.error === 'over' || j.error === 'full') over(WHY[j.error]);
+      else { if (j.error === 'changed') await ask(); status.textContent = WHY[j.error] || WHY.server; }
+    } catch (err) {
+      send.textContent = label;
+      status.textContent = by('신청이 갔는지 확인하지 못했습니다. 인터넷 연결을 보고 다시 눌러 주세요. 적은 내용은 그대로 있고, 두 번 눌러도 한 번만 접수됩니다.', 'We could not confirm that your order arrived. Please check your connection and try again. Your answers are still here, and pressing twice places only one order.');
+    } finally { clearTimeout(limit); send.disabled = false; }
+  });
+  ask();
+})();
