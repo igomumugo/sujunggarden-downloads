@@ -44,12 +44,33 @@
   // 컴퓨터가 잠든 동안 performance.now가 멈추는 브라우저가 있어, 컴퓨터의 시계로 잰 것과 견주어 더 많이 지난 쪽을 씀
   const watch = () => { clearTimeout(timer); if (!party) return; const left = party.end - clock.now - Math.max(performance.now() - clock.born, Date.now() - clock.wall); if (left <= 0) over(form.hidden ? '' : ENDED); else timer = setTimeout(watch, Math.min(left, 3600000)); };
   document.addEventListener('visibilitychange', () => { if (!document.hidden) watch(); });
-  const ask = async () => { // 이벤트가 있는지, 신청을 받고 있는지 물어봄. 대답을 못 받으면 보통 신청서로 둠
+  let regular = null, loadingPrice = false, busy = false;
+  send.disabled = true;
+  const priceError = by('판매 가격을 확인하지 못했습니다. 잠시 뒤 새로고침해 주세요.', 'Unable to load the price. Please refresh the page in a moment.');
+  const ask = async () => {
+    if (loadingPrice) return;
+    loadingPrice = true;
+    const stop = new AbortController(), timeout = setTimeout(() => stop.abort(), 20000);
     try {
-      const j = await (await fetch(`${TO}?app=${encodeURIComponent(APP)}`)).json(); if (!j.ok) return;
-      form.hidden = !j.ready; $('shut').hidden = !!j.ready; if (!$('done').hidden) form.hidden = true;
+      const j = await (await fetch(TO + '?app=' + encodeURIComponent(APP), { cache: 'no-store', signal: stop.signal })).json();
+      if (!j.ok || !Number.isInteger(j.price) || j.price < 1 || j.price > 999999999) throw Error();
+      if (busy && regular) return;
+      const was = regular;
+      regular = j.price;
+      first.won = won(regular);
+      $('was').textContent = first.won;
+      document.querySelectorAll('[data-regular]').forEach(el => { el.textContent = first.won; });
+      if (status.textContent === priceError) status.textContent = '';
+      if (was && was !== regular) status.textContent = by('판매 가격이 변경되었습니다. 새 금액을 확인한 뒤 다시 신청해 주세요.', 'The price changed. Check the new amount and submit again.');
+      form.hidden = !j.ready || !$('done').hidden;
+      $('shut').hidden = !!j.ready;
       party = j.ready && j.event || null; clock = { now: j.now, born: performance.now(), wall: Date.now() }; dress(); watch();
-    } catch (e) { /* 연결하지 못함 */ }
+    } catch (_) {
+      if (!regular) {
+        status.textContent = priceError;
+        document.querySelectorAll('[data-won], [data-regular], #won').forEach(el => { el.textContent = by('확인 필요', 'Unavailable'); });
+      }
+    } finally { clearTimeout(timeout); loadingPrice = false; send.disabled = busy || !regular; }
   };
 
   // ---- 보내기
@@ -69,12 +90,12 @@
     $('done').focus({ preventScroll: true }); $('done').scrollIntoView({ block: 'center' });
   };
   form.addEventListener('submit', async (e) => {
-    e.preventDefault(); if (send.disabled || form.hidden) return;
+    e.preventDefault(); if (send.disabled || form.hidden || !regular) return;
     status.textContent = ''; const bad = Object.keys(RULES).filter(test); if (bad.length) { field[bad[0]][0].focus(); return; }
     const email = form.email.value.trim(), body = { app: APP, email, name: form.elements.name.value.trim(), device: picks.filter((d) => d.checked).map((d) => ({ mac: '맥', win: '윈도우' })[d.value]), memo: form.memo.value.trim(), agree: true, website: form.website.value, lang: en ? 'en' : 'ko' };
-    if (party) { body.event = true; body.price = party.price; }
+    if (party) { body.event = true; body.price = party.price; } else body.price = regular;
     const label = send.textContent, stop = new AbortController(), limit = setTimeout(() => stop.abort(), 30000);
-    send.disabled = true; send.textContent = by('보내는 중', 'Sending');
+    busy = true; send.disabled = true; send.textContent = by('보내는 중', 'Sending');
     try {
       // 구글 앱스 스크립트는 사전 확인 요청(OPTIONS)에 답하지 않으므로 글자로 보냄
       const j = await (await fetch(TO, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body), signal: stop.signal })).json();
@@ -82,11 +103,19 @@
       if (j.ok) done(j, email);
       else if (RULES[j.error]) { tell(j.error, RULES[j.error]() || by('이 칸을 다시 봐 주세요.', 'Please check this field again.')); field[j.error][0].focus(); }
       else if (j.error === 'over' || j.error === 'full') over(WHY[j.error]);
-      else { if (j.error === 'changed') await ask(); status.textContent = WHY[j.error] || WHY.server; }
+      else if (j.error === 'changed') {
+        regular = null; await ask();
+        if (regular) status.textContent = by('판매 가격이 변경되었습니다. 새 금액을 확인한 뒤 다시 신청해 주세요.', 'The price changed. Check the new amount and submit again.');
+      } else status.textContent = WHY[j.error] || WHY.server;
     } catch (err) {
       send.textContent = label;
       status.textContent = by('신청이 갔는지 확인하지 못했습니다. 인터넷 연결을 보고 다시 눌러 주세요. 적은 내용은 그대로 있고, 두 번 눌러도 한 번만 접수됩니다.', 'We could not confirm that your order arrived. Please check your connection and try again. Your answers are still here, and pressing twice places only one order.');
-    } finally { clearTimeout(limit); send.disabled = false; }
+    } finally { clearTimeout(limit); busy = false; send.disabled = !regular; }
   });
   ask();
+  // 탭에 돌아오거나 페이지를 띄워 둔 동안 정가를 갱신한다. 전송 중에는 금액을 바꾸지 않는다.
+  const recheck = () => { if (!document.hidden && !busy && !loadingPrice && $('done').hidden) ask(); };
+  document.addEventListener('visibilitychange', recheck);
+  window.addEventListener('pageshow', e => { if (e.persisted) recheck(); });
+  setInterval(recheck, 120000);
 })();
