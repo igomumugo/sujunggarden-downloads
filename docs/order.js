@@ -36,7 +36,9 @@
     for (const el of parts) { const t = kind ? el.dataset[kind] : undefined; el.hidden = t === ''; el.textContent = t || usual.get(el); } // 빈 글은 그 이벤트에 필요 없는 줄
     $('party').hidden = !party; $('party').textContent = party ? by(party.name, party.en) : '';
     $('was').hidden = !party; $('won').textContent = !party ? first.won : party.price ? won(party.price) : by('무료', 'Free');
-    $('until').textContent = !party ? first.until : by(`${until(party.end)} 신청을 받습니다. 한 이메일에 한 번 신청할 수 있습니다.`, `Open ${until(party.end)}. One request per email address.`) + (party.left == null ? '' : by(` 남은 자리는 ${party.left}명입니다.`, ` ${party.left} ${party.left === 1 ? 'place' : 'places'} left.`));
+    const rule = party?.price ? by('한 이메일에 한 번 신청할 수 있습니다.', 'One request per email address.') :
+      by('이 앱의 모든 무료 이벤트를 통틀어 이메일당 한 번만 신청할 수 있습니다.', 'You can apply only once per email address across all free events for this app.');
+    $('until').textContent = !party ? first.until : by(`${until(party.end)} 신청을 받습니다. ${rule}`, `Open ${until(party.end)}. ${rule}`) + (party.left == null ? '' : by(` 남은 자리는 ${party.left}명입니다.`, ` ${party.left} ${party.left === 1 ? 'place' : 'places'} left.`));
     const note = $('event-note'); if (note) { note.hidden = !party; note.firstElementChild.textContent = party ? by(`${party.name}: 프로 ${party.price ? won(party.price) : '무료'}, ${until(party.end)}`, `${party.en}: Pro ${party.price ? won(party.price) : 'free'} ${until(party.end)}`) : ''; }
   };
   const over = (why) => { clearTimeout(timer); if (!form.hidden) form.agree.checked = false; party = null; dress(); status.textContent = why; };
@@ -74,7 +76,10 @@
   };
 
   // ---- 보내기
-  const WHY = { proof: by('홍보 게시물 주소를 확인해 주세요.', 'Please check the link to your post.'),
+  const WHY = {
+    'free-email': by('이 이메일로 이 앱의 무료 이벤트에 이미 신청하셨습니다. 다른 무료 이벤트에는 중복으로 신청할 수 없습니다.', 'This email address has already been used for a free event for this app. Only one free application is allowed.'),
+    'free-link': by('이 앱의 무료 이벤트에 이미 사용된 게시물 링크입니다. 다른 게시물의 링크를 입력해 주세요.', 'This post has already been used for a free event for this app. Please enter a link to a different post.'),
+    proof: by('홍보 게시물 주소를 확인해 주세요.', 'Please check the link to your post.'),
     closed: by('아직 구매 신청을 받지 않습니다.', 'Orders are not open yet.'),
     over: ENDED, full: by('정한 인원이 모두 차서 원래 가격의 신청서로 바뀌었습니다.', 'All places are taken, so this is the regular order form again.'),
     changed: by('이벤트 내용이 바뀌어 새로 불러왔습니다. 다시 확인하고 보내 주세요.', 'The event has changed and we loaded the new details. Please check them and send again.'),
@@ -125,7 +130,7 @@
     const label = make('label', by('홍보 게시물 링크 (필수)', 'Link to your public post (required)'));
     input.type = 'url'; input.id = 'proof-url'; input.name = 'proofUrl'; input.maxLength = 2048; input.placeholder = 'https://…';
     input.autocomplete = 'off'; label.htmlFor = input.id;
-    const hint = make('p', by('앱을 소개한 공개 게시물 주소를 입력해 주세요. 내용을 확인한 뒤 무료 인증키를 보내 드립니다.', 'Paste the public URL of your post about the app. We’ll email your free key after reviewing it.'));
+    const hint = make('p', by('앱을 소개한 공개 게시물 주소를 입력해 주세요. 이 앱의 무료 이벤트에 사용한 게시물은 다시 제출할 수 없습니다. 내용을 확인한 뒤 무료 인증키를 보내 드립니다.', 'Paste the public URL of your post about the app. Each post can be used only once across all free events for this app. We’ll email your free key after reviewing it.'));
     hint.className = 'hint'; hint.id = 'proof-hint'; error.className = 'error'; error.id = 'proof-error'; error.setAttribute('role','alert');
     input.setAttribute('aria-describedby','proof-hint proof-error');
     proof.className = 'field wide'; proof.hidden = input.disabled = true;
