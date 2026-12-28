@@ -38,7 +38,7 @@
     $('was').hidden = !party; $('won').textContent = !party ? first.won : party.price ? won(party.price) : by('무료', 'Free');
     const rule = party?.price ? by('한 이메일에 한 번 신청할 수 있습니다.', 'One request per email address.') :
       by('이 앱의 모든 무료 이벤트를 통틀어 이메일당 한 번만 신청할 수 있습니다.', 'You can apply only once per email address across all free events for this app.');
-    $('until').textContent = !party ? first.until : by(`${until(party.end)} 신청을 받습니다. ${rule}`, `Open ${until(party.end)}. ${rule}`) + (party.left == null ? '' : by(` 남은 자리는 ${party.left}명입니다.`, ` ${party.left} ${party.left === 1 ? 'place' : 'places'} left.`));
+    $('until').textContent = !party ? first.until : by(`${until(party.end)} 신청을 받습니다. ${rule}`, `Open ${until(party.end)}. ${rule}`);
     const note = $('event-note'); if (note) { note.hidden = !party; note.firstElementChild.textContent = party ? by(`${party.name}: 프로 ${party.price ? won(party.price) : '무료'}, ${until(party.end)}`, `${party.en}: Pro ${party.price ? won(party.price) : 'free'} ${until(party.end)}`) : ''; }
   };
   const over = (why) => { clearTimeout(timer); if (!form.hidden) form.agree.checked = false; party = null; dress(); status.textContent = why; };
@@ -87,6 +87,7 @@
     server: by('신청을 저장하지 못했습니다. 잠시 뒤에 다시 눌러 주세요.', 'We could not save your order. Please try again in a moment.'),
   };
   const done = (j, email) => {
+    if (party) choices.received(j.seats);
     form.hidden = true; $('done').hidden = false; $('done-no').textContent = j.no || ''; $('done-no').hidden = !j.no;
     $('done-text').textContent = j.again ? by('이 이메일로 이미 신청하셨습니다. 먼저 받은 신청으로 처리해 드립니다.', 'You have already applied with this email. We will handle your first request.')
       : party && !party.price ? by(`신청을 확인한 뒤 ${email} 주소로 인증키를 보내 드립니다. 직접 확인하고 있어 시간이 조금 걸릴 수 있습니다.`, `We will check your request and send the key to ${email}. We do this by hand, so it may take a little while.`)
@@ -127,6 +128,27 @@
     guide.id = 'event-description'; guide.hidden = true; guide.setAttribute('aria-live','polite');
     guide.style.cssText = 'margin:1rem 0 1.4rem;padding: .3rem 0 .3rem 1rem;border-left:3px solid currentColor;white-space:pre-wrap;overflow-wrap:anywhere;font-size:1rem;line-height:1.7;text-align:left';
     closing.after(guide);
+    const seats = make('div'), amount = make('div'), meter = make('progress');
+    seats.id = 'event-seats'; seats.hidden = true;
+    seats.style.cssText = 'margin:.8rem 0 1.2rem;font-size:.95rem;font-weight:600;line-height:1.6;font-variant-numeric:tabular-nums;word-break:keep-all';
+    amount.setAttribute('aria-live','polite');
+    meter.style.cssText = 'display:block;width:100%;height:.65rem;margin-top:.35rem;accent-color:currentColor';
+    meter.setAttribute('aria-hidden','true');
+    seats.append(amount,meter); closing.after(seats);
+    const placesFor = ({ count, left, limit }) => {
+      if (left == null) return by('인원 무제한', 'No participant limit');
+      if (!Number.isInteger(count) || !Number.isInteger(limit)) return by(left + '명 남음', left + ' left');
+      const n = value => value.toLocaleString('en-US');
+      return by(`참여 ${n(count)}명 · 남은 자리 ${n(left)}명 · 정원 ${n(limit)}명`,
+        `${n(count)} joined · ${n(left)} left · ${n(limit)} total`);
+    };
+    const showSeats = offer => {
+      seats.hidden = offer?.left == null;
+      amount.textContent = seats.hidden ? '' : placesFor(offer);
+      meter.hidden = !offer?.limit;
+      meter.style.display = meter.hidden ? 'none' : 'block';
+      if (!meter.hidden) { meter.max = offer.limit; meter.value = offer.count; }
+    };
     const label = make('label', by('홍보 게시물 링크 (필수)', 'Link to your public post (required)'));
     input.type = 'url'; input.id = 'proof-url'; input.name = 'proofUrl'; input.maxLength = 2048; input.placeholder = 'https://…';
     input.autocomplete = 'off'; label.htmlFor = input.id;
@@ -150,6 +172,7 @@
         selected = next?.id ?? null;
         if (changed) { form.agree.checked = false; clear(); input.value = ''; }
         apply(next, now());
+        showSeats(next);
         guide.textContent = next ? by(next.detail, next.detailEn || next.detail) || '' : '';
         guide.hidden = !guide.textContent;
         const needed = !!next?.proof;
@@ -175,7 +198,7 @@
           radio.style.cssText = 'width:1.1rem;height:1.1rem;flex:none;margin:0;accent-color:var(--ink)';
           card.style.cssText = 'display:flex;cursor:pointer;align-items:center;gap:.8rem;border:1px solid;border-radius:12px;margin-top:.55rem;padding:.85rem;text-align:left;line-height:1.5;overflow-wrap:anywhere';
           const cost = offer.proof ? by('무료 · 홍보 인증','Free · post required') : !offer.price ? by('무료','Free') : by(offer.price.toLocaleString('ko-KR') + '원','KRW ' + offer.price.toLocaleString('en-US'));
-          const places = offer.left == null ? by('인원 무제한','No participant limit') : by(offer.left + '명 남음',offer.left + ' left');
+          const places = placesFor(offer);
           const info = make('small', until(offer.end) + ' · ' + places);
           info.style.cssText = 'display:block;font-size:.88rem;line-height:1.5;margin-top:.25rem';
           lines.append(make('strong', by(offer.name,offer.en) + ' · ' + cost), info);
@@ -209,7 +232,11 @@
       }
       body.proofUrl = url; return true;
     };
-    return { load, attach, lock: on => box.querySelectorAll('input').forEach(el => { el.disabled = on; }) };
+    const received = seats => {
+      box.hidden = true;
+      if (seats) showSeats(seats);
+    };
+    return { load, attach, received, lock: on => box.querySelectorAll('input').forEach(el => { el.disabled = on; }) };
   };
 
 
